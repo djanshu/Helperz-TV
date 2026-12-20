@@ -69,7 +69,7 @@ class RecordingsActivity : AppCompatActivity() {
         header.addView(backButton)
         header.addView(TextView(this).apply {
             text = "Recordings"
-            textSize = if (TvSupport.isTv(this)) 24f else 20f
+            textSize = if (TvSupport.isTv(this@RecordingsActivity)) 24f else 20f
             setTextColor(Color.WHITE)
             typeface = Typeface.DEFAULT_BOLD
             setPadding(dp(12), 0, 0, 0)

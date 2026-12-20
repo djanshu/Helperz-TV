@@ -69,7 +69,7 @@ class EpgGuideActivity : AppCompatActivity() {
         header.addView(backButton)
         header.addView(TextView(this).apply {
             text = "EPG Guide"
-            textSize = if (TvSupport.isTv(this)) 24f else 20f
+            textSize = if (TvSupport.isTv(this@EpgGuideActivity)) 24f else 20f
             setTextColor(Color.WHITE)
             typeface = Typeface.DEFAULT_BOLD
             setPadding(dp(12), 0, 0, 0)
@@ -120,7 +120,7 @@ class EpgGuideActivity : AppCompatActivity() {
         root.addView(search)
 
         noteLabel = TextView(this).apply {
-            textSize = if (TvSupport.isTv(this)) 14f else 12f
+            textSize = if (TvSupport.isTv(this@EpgGuideActivity)) 14f else 12f
             setTextColor(muted)
             setPadding(0, dp(6), 0, dp(6))
         }

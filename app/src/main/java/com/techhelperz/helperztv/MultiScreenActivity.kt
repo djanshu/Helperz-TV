@@ -80,13 +80,13 @@ class MultiScreenActivity : AppCompatActivity() {
         root.addView(bar)
 
         root.addView(TextView(this).apply {
-            text = if (TvSupport.isTv(this)) {
+            text = if (TvSupport.isTv(this@MultiScreenActivity)) {
                 "Remote: OK = sound • MENU = change channel • " +
                     "Change/✕ buttons on each screen"
             } else {
                 "Tap a screen for sound • Change or long-press to pick a channel"
             }
-            textSize = if (TvSupport.isTv(this)) 14f else 12f
+            textSize = if (TvSupport.isTv(this@MultiScreenActivity)) 14f else 12f
             setTextColor(muted)
             setPadding(dp(4), dp(6), dp(4), dp(6))
         })
@@ -211,7 +211,7 @@ class MultiScreenActivity : AppCompatActivity() {
 
         val label = TextView(this).apply {
             text = tile.entry?.name ?: "No channel"
-            textSize = if (TvSupport.isTv(this)) 15f else 13f
+            textSize = if (TvSupport.isTv(this@MultiScreenActivity)) 15f else 13f
             setTextColor(Color.WHITE)
             typeface = Typeface.DEFAULT_BOLD
             maxLines = 1
