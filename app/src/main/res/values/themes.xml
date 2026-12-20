@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Helperz TV branding: deep purple + teal. DayNight so the
+         Settings theme option (System / Dark / Light) works.
+         Light values here, dark values in values-night. -->
+    <style name="Theme.HelperzTV" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="colorPrimary">#00897B</item>
+        <item name="colorOnPrimary">#FFFFFF</item>
+        <item name="colorSecondary">#7C4DFF</item>
+        <item name="colorSurface">#FFFFFF</item>
+        <item name="colorOnSurface">#1A1430</item>
+        <item name="android:windowBackground">#F4F2FA</item>
+        <item name="android:statusBarColor">#F4F2FA</item>
+        <item name="android:navigationBarColor">#F4F2FA</item>
+    </style>
+    <style name="Theme.HelperzTV.Player" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="colorPrimary">#00C2A8</item>
+        <item name="android:statusBarColor">#000000</item>
+        <item name="android:navigationBarColor">#000000</item>
+        <item name="android:windowBackground">#000000</item>
+    </style>
+</resources>

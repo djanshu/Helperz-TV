@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.HelperzTV" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="colorPrimary">#00C2A8</item>
+        <item name="colorOnPrimary">#FFFFFF</item>
+        <item name="colorSecondary">#7C4DFF</item>
+        <item name="colorSurface">#1D1438</item>
+        <item name="colorOnSurface">#FFFFFF</item>
+        <item name="android:windowBackground">#100A24</item>
+        <item name="android:statusBarColor">#100A24</item>
+        <item name="android:navigationBarColor">#100A24</item>
+    </style>
+</resources>

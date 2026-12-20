@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Helperz TV</string>
+    <string name="tagline">IPTV Player by Techhelperz</string>
+    <string name="search_hint">Search channels, movies, series…</string>
+    <string name="version">Version 1.0.0</string>
+    <string name="about_text">Helperz TV is a free IPTV player by Techhelperz.\n\n• Add your own providers: M3U link or file, Xtream Codes, Stalker portal\n• Live TV, Movies and Series with categories and search\n• Full EPG guide with catch-up and reminders where your provider supports it\n• Multi-screen (2–4 channels), recording, parental PIN\n• Favorites with groups, continue watching, resume playback\n• Works on phone, tablet, Android TV and Fire TV\n• Backup and restore providers + settings\n\nHelperz TV is a player only. It does not provide, host or sell any TV channels, movies or subscriptions, and no paid content is included. The built-in “Helperz Free Channels” list contains only free, official public streams. You are responsible for the playlists you add and must have the right to watch that content.\n\nJoin our Telegram channel for apps, updates and tech tips in Malayalam.</string>
+</resources>
