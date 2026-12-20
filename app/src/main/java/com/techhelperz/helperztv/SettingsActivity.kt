@@ -6,12 +6,11 @@ import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
 import android.text.InputType
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -95,9 +94,14 @@ class SettingsActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Store.init(this)
+        TvSupport.applyLandscapeIfTv(this)
         applyNightMode()
         buildUi()
     }
+
+    /** Bigger text on TV, readable from across the room. */
+    private fun tvText(base: Float): Float =
+        if (TvSupport.isTv(this)) base + 2f else base
 
     private fun applyNightMode() {
         AppCompatDelegate.setDefaultNightMode(
@@ -120,6 +124,11 @@ class SettingsActivity : AppCompatActivity() {
     // ---- UI construction -----------------------------------------------------
 
     private fun buildUi() {
+        // Rebuilding the whole screen after every choice must not
+        // lose remote focus: remember which row was focused and
+        // put focus back on the same row afterwards.
+        val restoreDescription =
+            currentFocus?.contentDescription?.toString()
         if (isLightTheme()) {
             bgColor = Color.parseColor("#F4F2FA")
             cardColor = Color.WHITE
@@ -134,9 +143,9 @@ class SettingsActivity : AppCompatActivity() {
 
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(16), dp(20), dp(32))
             setBackgroundColor(bgColor)
         }
+        TvSupport.applyOverscanPadding(this, content, 20, 16)
 
         // Header with back button.
         val header = LinearLayout(this).apply {
@@ -145,17 +154,20 @@ class SettingsActivity : AppCompatActivity() {
         }
         val back = TextView(this).apply {
             text = "←"
-            textSize = 26f
+            textSize = tvText(26f)
             setTextColor(accentColor)
-            setPadding(0, dp(4), dp(16), dp(4))
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            background = TvSupport.focusBackground(
+                this@SettingsActivity, bgColor, radiusDp = 12
+            )
             isClickable = true
-            isFocusable = true
             contentDescription = "Back"
             setOnClickListener { finish() }
         }
+        TvSupport.makeFocusable(back, focusScale = 1.1f)
         val title = TextView(this).apply {
             text = "Settings"
-            textSize = 24f
+            textSize = tvText(24f)
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(textColor)
         }
@@ -433,6 +445,7 @@ class SettingsActivity : AppCompatActivity() {
         val scroll = ScrollView(this).apply {
             setBackgroundColor(bgColor)
             isFillViewport = true
+            descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
             addView(
                 content,
                 ViewGroup.LayoutParams(
@@ -442,6 +455,23 @@ class SettingsActivity : AppCompatActivity() {
             )
         }
         setContentView(scroll)
+        if (TvSupport.isTv(this)) {
+            val target = restoreDescription?.let {
+                findByDescription(content, it)
+            } ?: findByDescription(content, "Theme") ?: back
+            TvSupport.requestInitialFocus(this, target)
+        }
+    }
+
+    private fun findByDescription(root: View, description: String): View? {
+        if (root.contentDescription?.toString() == description) return root
+        if (root is ViewGroup) {
+            for (i in 0 until root.childCount) {
+                findByDescription(root.getChildAt(i), description)
+                    ?.let { return it }
+            }
+        }
+        return null
     }
 
     // ---- Row / dialog helpers ---------------------------------------------------
@@ -449,7 +479,7 @@ class SettingsActivity : AppCompatActivity() {
     private fun sectionHeader(parent: LinearLayout, text: String) {
         val header = TextView(this).apply {
             this.text = text.uppercase()
-            textSize = 13f
+            textSize = tvText(13f)
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(accentColor)
             setPadding(dp(4), dp(22), dp(4), dp(8))
@@ -468,28 +498,28 @@ class SettingsActivity : AppCompatActivity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(16), dp(14), dp(12), dp(14))
-            background = GradientDrawable().apply {
-                cornerRadius = dp(12).toFloat()
-                setColor(cardColor)
-            }
+            // Clear teal focus state for D-pad navigation.
+            background = TvSupport.focusBackground(
+                this@SettingsActivity, cardColor, radiusDp = 12
+            )
             isClickable = true
-            isFocusable = true
             contentDescription = title
             setOnClickListener { onClick() }
         }
+        TvSupport.makeFocusable(rowLayout, focusScale = 1.02f)
 
         val texts = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
         texts.addView(TextView(this).apply {
             text = title
-            textSize = 16f
+            textSize = tvText(16f)
             setTextColor(textColor)
         })
         if (!subtitle.isNullOrBlank()) {
             texts.addView(TextView(this).apply {
                 text = subtitle
-                textSize = 13f
+                textSize = tvText(13f)
                 setTextColor(mutedColor)
                 setPadding(0, dp(2), dp(8), 0)
             })
@@ -502,7 +532,7 @@ class SettingsActivity : AppCompatActivity() {
         if (value.isNotBlank()) {
             rowLayout.addView(TextView(this).apply {
                 text = value
-                textSize = 15f
+                textSize = tvText(15f)
                 setTextColor(mutedColor)
                 gravity = Gravity.END
             })
@@ -562,6 +592,7 @@ class SettingsActivity : AppCompatActivity() {
                 )
             )
         }
+        input.post { input.requestFocus() }
         AlertDialog.Builder(this)
             .setTitle("Global User-Agent")
             .setMessage("Leave blank to use the default.")
@@ -579,7 +610,9 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     private fun requestNotificationPermissionIfNeeded() {
-        if (Build.VERSION.SDK_INT >= 33 &&
+        // Never prompt on TV/box/stick: the dialog blocks the remote
+        // and background-play notifications are a phone flow.
+        if (TvSupport.shouldRequestNotifications(this) &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
             PackageManager.PERMISSION_GRANTED
         ) {

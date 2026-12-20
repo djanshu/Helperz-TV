@@ -4,7 +4,9 @@
     android:layout_height="wrap_content"
     android:layout_margin="5dp"
     android:background="@drawable/bg_card"
+    android:descendantFocusability="blocksDescendants"
     android:focusable="true"
+    android:focusableInTouchMode="false"
     android:orientation="vertical"
     android:padding="10dp">
 

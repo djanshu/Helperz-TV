@@ -14,10 +14,16 @@ import java.util.concurrent.Executors
  */
 object ImageLoader {
 
-    private val cache = object : LruCache<String, Bitmap>(16 * 1024) {
+    // Cache sized to the heap so 1–2 GB TV boxes are not squeezed:
+    // 1/16 of max heap, between 4 MB and 16 MB.
+    private val cacheKb = (Runtime.getRuntime().maxMemory() / 1024 / 16)
+        .toInt().coerceIn(4 * 1024, 16 * 1024)
+    private val cache = object : LruCache<String, Bitmap>(cacheKb) {
         override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount / 1024
     }
     private val executor = Executors.newFixedThreadPool(4)
+
+    private const val MAX_IMAGE_BYTES = 2 * 1024 * 1024
 
     fun load(url: String?, imageView: ImageView) {
         imageView.setImageDrawable(null)
@@ -56,9 +62,22 @@ object ImageLoader {
                 if (location.isNullOrBlank()) return null
                 current = URL(URL(current), location).toString()
             } else if (code in 200..299) {
-                val bytes = conn.inputStream.use { it.readBytes() }
+                // Bounded read: a huge "logo" must not OOM a TV box.
+                val bytes = conn.inputStream.use { input ->
+                    val out = java.io.ByteArrayOutputStream()
+                    val buffer = ByteArray(16 * 1024)
+                    var total = 0
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        total += read
+                        if (total > MAX_IMAGE_BYTES) return null
+                        out.write(buffer, 0, read)
+                    }
+                    out.toByteArray()
+                }
                 conn.disconnect()
-                return decodeDownsampled(bytes, 320)
+                return decodeDownsampled(bytes, 384)
             } else {
                 conn.disconnect()
                 return null

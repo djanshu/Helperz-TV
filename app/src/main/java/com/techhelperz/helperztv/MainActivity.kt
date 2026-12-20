@@ -7,13 +7,18 @@ import android.os.Bundle
 import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
+import android.os.Handler
+import android.os.Looper
+import android.view.KeyEvent
 import android.view.View
+import android.view.inputmethod.EditorInfo
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
+import android.view.ViewGroup
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
@@ -53,6 +58,10 @@ class MainActivity : AppCompatActivity() {
     private var appliedThemeMode: String = ""
     private var autoplayDone = false
     private lateinit var continueAdapter: EntryAdapter
+
+    private var appliedGridView: Boolean? = null
+    private val searchHandler = Handler(Looper.getMainLooper())
+    private var searchRunnable: Runnable? = null
 
     private var pendingLocalName: String = ""
     private var pendingLocalEditId: String? = null
@@ -107,7 +116,13 @@ class MainActivity : AppCompatActivity() {
             }
         )
         super.onCreate(savedInstanceState)
+        // TV / TV box / stick: landscape + overscan-safe padding.
+        // Phone rotation and padding are unchanged.
+        TvSupport.applyLandscapeIfTv(this)
         setContentView(R.layout.activity_main)
+        TvSupport.applyOverscanPadding(
+            this, findViewById(R.id.rootLayout), 16, 16
+        )
         applyThemeColors()
 
         listView = findViewById(R.id.list)
@@ -179,17 +194,102 @@ class MainActivity : AppCompatActivity() {
             applyFilter()
         }
 
-        findViewById<EditText>(R.id.search).addTextChangedListener(object : TextWatcher {
+        val searchField = findViewById<EditText>(R.id.search)
+        searchField.addTextChangedListener(object : TextWatcher {
             override fun afterTextChanged(s: Editable?) {
                 query = s?.toString()?.trim()?.lowercase() ?: ""
-                applyFilter()
+                // Debounce: filtering up to 30k entries on every
+                // keystroke janks low-end TV boxes.
+                searchRunnable?.let { searchHandler.removeCallbacks(it) }
+                val runnable = Runnable { applyFilter() }
+                searchRunnable = runnable
+                searchHandler.postDelayed(runnable, 250)
             }
             override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
             override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
         })
+        searchField.setOnEditorActionListener { _, actionId, _ ->
+            if (actionId == EditorInfo.IME_ACTION_SEARCH ||
+                actionId == EditorInfo.IME_ACTION_DONE
+            ) {
+                focusFirstResult()
+                true
+            } else {
+                false
+            }
+        }
 
         updateTabSelection()
         loadActivePlaylist(forceRefresh = false)
+        // Sensible first remote focus on TV (never the search box,
+        // which would pop the on-screen keyboard immediately).
+        TvSupport.requestInitialFocus(this, selectedTabButton())
+    }
+
+    private fun selectedTabButton(): Button = findViewById(
+        when (tab) {
+            Tab.LIVE -> R.id.tabLive
+            Tab.MOVIES -> R.id.tabMovies
+            Tab.SERIES -> R.id.tabSeries
+            Tab.FAVORITES -> R.id.tabFavorites
+            Tab.RECENT -> R.id.tabRecent
+        }
+    )
+
+    private fun focusFirstResult() {
+        listView.post {
+            val holder = listView.findViewHolderForAdapterPosition(0)
+            if (holder != null) {
+                holder.itemView.requestFocus()
+            } else {
+                selectedTabButton().requestFocus()
+            }
+        }
+    }
+
+    /**
+     * Remote MENU key outside a channel/category card opens the
+     * providers menu (cards themselves handle MENU as long-press).
+     * BACK first clears an active search instead of leaving the app.
+     */
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN) {
+            when (event.keyCode) {
+                KeyEvent.KEYCODE_MENU -> {
+                    val focused = currentFocus
+                    val inList = focused != null &&
+                        (isDescendantOf(focused, listView) ||
+                            isDescendantOf(focused, categoryView) ||
+                            isDescendantOf(
+                                focused,
+                                findViewById(R.id.continueList)
+                            ))
+                    if (!inList) {
+                        showPlaylistsDialog()
+                        return true
+                    }
+                }
+                KeyEvent.KEYCODE_BACK -> {
+                    if (query.isNotEmpty()) {
+                        findViewById<EditText>(R.id.search).setText("")
+                        query = ""
+                        applyFilter()
+                        selectedTabButton().requestFocus()
+                        return true
+                    }
+                }
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    private fun isDescendantOf(view: View, parent: View): Boolean {
+        var current: View? = view
+        while (current != null) {
+            if (current === parent) return true
+            current = current.parent as? View
+        }
+        return false
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -206,8 +306,18 @@ class MainActivity : AppCompatActivity() {
             return
         }
         // Favorites/recents/settings may have changed elsewhere.
+        // setupEntryList() is a no-op unless grid/list changed, so
+        // returning from the player keeps remote focus and scroll.
         setupEntryList()
         applyFilter()
+        if (TvSupport.isTv(this) && currentFocus == null) {
+            TvSupport.requestInitialFocus(this, selectedTabButton())
+        }
+    }
+
+    override fun onDestroy() {
+        searchRunnable?.let { searchHandler.removeCallbacks(it) }
+        super.onDestroy()
     }
 
     private fun applyThemeColors() {
@@ -255,9 +365,18 @@ class MainActivity : AppCompatActivity() {
     private fun setupEntryList() {
         val grid = Store.gridView
         viewButton.text = if (grid) "Grid" else "List"
+        if (appliedGridView == grid && ::entryAdapter.isInitialized) {
+            // Same mode: keep adapter, focus and scroll position.
+            // Only the column count may need updating (rotation/TV).
+            val manager = listView.layoutManager
+            if (grid && manager is GridLayoutManager) {
+                manager.spanCount = gridColumns()
+            }
+            return
+        }
+        appliedGridView = grid
         listView.layoutManager = if (grid) {
-            val widthDp = resources.configuration.screenWidthDp
-            GridLayoutManager(this, (widthDp / 180).coerceIn(2, 6))
+            GridLayoutManager(this, gridColumns())
         } else {
             LinearLayoutManager(this)
         }
@@ -268,6 +387,13 @@ class MainActivity : AppCompatActivity() {
             onLongClick = { entry -> showEntryMenu(entry) }
         )
         listView.adapter = entryAdapter
+    }
+
+    /** Grid columns from real width: phone 2–3, TV box/stick 5–7. */
+    private fun gridColumns(): Int {
+        val widthDp = resources.configuration.screenWidthDp
+        val cardDp = if (TvSupport.isTv(this)) 175 else 180
+        return (widthDp / cardDp).coerceIn(2, 7)
     }
 
     private fun selectTab(newTab: Tab) {
@@ -336,7 +462,29 @@ class MainActivity : AppCompatActivity() {
         if (Store.sortAz && tab != Tab.RECENT) {
             displayed = displayed.sortedBy { it.name.lowercase() }
         }
+        // Remember remote focus inside the list so a refresh/filter
+        // does not dump focus back to the top of the screen.
+        val focusedChild = if (::listView.isInitialized) {
+            listView.focusedChild
+        } else {
+            null
+        }
+        val focusedPosition = focusedChild?.let {
+            listView.getChildAdapterPosition(it)
+        } ?: -1
         entryAdapter.submit(displayed)
+        if (focusedPosition >= 0 && displayed.isNotEmpty()) {
+            listView.post {
+                if (currentFocus == null ||
+                    !isDescendantOf(currentFocus!!, listView)
+                ) {
+                    val target = focusedPosition
+                        .coerceAtMost(displayed.lastIndex)
+                    listView.findViewHolderForAdapterPosition(target)
+                        ?.itemView?.requestFocus()
+                }
+            }
+        }
 
         val continueItems = Store.continueWatching()
             .filter { Store.showHidden || !Store.isEntryHidden(it) }
@@ -354,7 +502,11 @@ class MainActivity : AppCompatActivity() {
         emptyView.text = when {
             query.isNotEmpty() -> "No results for \"$query\"."
             tab == Tab.FAVORITES ->
-                "No favorites yet.\nLong-press a channel to add it here."
+                if (TvSupport.isTv(this)) {
+                    "No favorites yet.\nPress MENU on a channel to add it here."
+                } else {
+                    "No favorites yet.\nLong-press a channel to add it here."
+                }
             tab == Tab.RECENT -> "Nothing watched yet."
             tab == Tab.MOVIES ->
                 "No movies in this playlist.\nAdd your own provider from Playlists."
@@ -365,7 +517,11 @@ class MainActivity : AppCompatActivity() {
         val playlist = Store.activePlaylist()
         playlistNameView.text = playlist?.name ?: getString(R.string.tagline)
         if (loadingView.visibility != View.VISIBLE) {
-            statusView.text = "${displayed.size} item(s) • long-press = options"
+            statusView.text = if (TvSupport.isTv(this)) {
+                "${displayed.size} item(s) • MENU key = options"
+            } else {
+                "${displayed.size} item(s) • long-press = options"
+            }
         }
     }
 
@@ -911,6 +1067,7 @@ class MainActivity : AppCompatActivity() {
             this.hint = hint
             setText(value)
             setSingleLine(true)
+            imeOptions = EditorInfo.IME_ACTION_NEXT
             inputType = when {
                 password -> InputType.TYPE_CLASS_TEXT or
                     InputType.TYPE_TEXT_VARIATION_PASSWORD
@@ -924,7 +1081,13 @@ class MainActivity : AppCompatActivity() {
             setPadding(56, 24, 56, 8)
             fields.forEach { addView(it) }
         }
-        return ScrollView(this).apply { addView(layout) }
+        // First field takes focus so a TV remote lands in the form,
+        // not on the dialog's Save button.
+        fields.firstOrNull()?.post { fields.first().requestFocus() }
+        return ScrollView(this).apply {
+            descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
+            addView(layout)
+        }
     }
 
     /** Optional per-provider fields shared by all provider forms. */

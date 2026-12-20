@@ -128,3 +128,84 @@ no OTT Navigator code/assets/name/logo, nothing premium/cracked.
    recording, background notification, backup/restore.
 5. Send APK to him personally first; channel post + bot indexing only
    after his test verdict and approved caption.
+
+## TV / TV-box / stick audit (21 Dec 2026)
+
+He added: "ee app tv tvbox android phone android tv stick ennivayil
+okey support cheyanam" — must support TV, TV box, Android phone and
+Android TV stick, all of them. Audited every screen and fixed locally
+(source was already pushed to djanshu/Helperz-TV main `bd2dd27`;
+these fixes are local, not yet pushed, workflow/APK still pending).
+
+New `TvSupport.kt` centralises device detection (leanback feature,
+television UI mode, or generic box = no touchscreen + large screen),
+landscape lock on TV, overscan padding, focus-ring backgrounds,
+focus scale, MENU-key long-press alternative, low-RAM detection,
+PiP/notification guards. Phone touch behaviour is unchanged.
+
+Gaps found and fixed:
+
+1. **Manifest/installability**: only leanback+touchscreen were
+   optional. Added `required=false` for faketouch, telephony, camera
+   (+autofocus), location (+GPS), NFC, microphone, bluetooth,
+   gamepad, Wi-Fi (ethernet boxes) and picture-in-picture, so no TV
+   box/stick is blocked from installing. LAUNCHER +
+   LEANBACK_LAUNCHER + banner kept; `resizeableActivity` on the
+   application; `density|fontScale` added to configChanges so TV
+   display-size changes don't restart playback; Main
+   `windowSoftInputMode=adjustResize` for the TV keyboard.
+2. **Remote navigation**: EPG programme chips, multi-screen tiles and
+   recording rows were clickable but **not focusable** — unreachable
+   by remote. All are now focusable with teal/white focus rings and
+   focus scale. Programmatic buttons/rows (Settings, EPG,
+   multi-screen, recordings) had flat backgrounds with no focus
+   state; all now use state-list focus backgrounds. Scroll
+   containers/RecyclerViews no longer swallow D-pad focus
+   (`descendantFocusability=afterDescendants`, focusable=false).
+   Sensible initial focus on TV per screen (selected tab, first EPG
+   chip, first tile, first recording/Back, Theme row, Play/Pause).
+   Focus is restored after Settings rebuilds, multi-screen rebuilds,
+   recordings refresh/delete, and Main list refresh/filter;
+   `setupEntryList()` no longer recreates the adapter on every
+   resume (focus/scroll loss returning from the player). Long-press
+   actions (favorite/lock/hide category, delete recording, change
+   multi-screen channel) also work via MENU/INFO key. BACK clears an
+   active search on Main before exiting; MENU outside cards opens
+   Providers. Dialog forms focus their first field; PIN dialog
+   submits on TV-keyboard Done; search keyboard action jumps focus
+   into results.
+3. **Player remote keys**: previously only channel/page/media-next/
+   prev and digits. Now full handling in `dispatchKeyEvent`: OK/Enter
+   shows controls when hidden (focus on Play/Pause), Left/Right seek
+   ∓10s (VOD) or zap (Live) while hidden and move button focus while
+   shown, Up/Down zap on Live, Channel/Page/media-next/prev zap,
+   media play/pause/stop/ff(+30s)/rw(−30s), digits incl. numpad zap,
+   MENU/SETTINGS = More, GUIDE/INFO/TV = EPG guide, BACK = unlock →
+   hide controls → exit. Controls now auto-hide after 6s while
+   playing (they previously stayed on screen forever on TV), any
+   button focus/click postpones it, error box cancels it and focuses
+   Retry. Zap shows the control bar so channel name/EPG is visible.
+4. **TV layout**: landscape locked on TV/box/stick for every screen
+   (phone rotation unchanged); overscan-safe padding (40dp sides) on
+   TV roots and player control bars; grid columns from real width
+   (TV 5–7, phone 2–3); bigger text on TV in Settings/EPG/
+   multi-screen/recordings; Rotate/Lock/PiP buttons hidden on TV,
+   PiP guarded by the actual PiP system feature;
+   POST_NOTIFICATIONS is never requested on TV and the background-
+   play foreground service/notification is phone-only (TV pauses on
+   leave). Reminder alarms still set on TV but the notification may
+   not surface there — known limitation.
+5. **Low-end box/stick performance**: multi-screen capped at 2 on
+   low-RAM devices (4 otherwise, with an explanatory toast); High
+   buffer preset capped at 24 MB target buffer on low-RAM; image
+   cache sized to heap (4–16 MB) and logo downloads bounded to 2 MB
+   with downsampling; search filtering debounced 250 ms;
+   recordings MediaStore query moved off the main thread.
+
+Still **not verified**: no local compile (no JDK/Gradle/Android SDK),
+no APK yet, and **not tested on real TV / TV-box / stick hardware** —
+remote behaviour, leanback launcher appearance, overscan and
+low-RAM caps are implemented to Android TV guidance and statically
+checked only. First real test must be: install on his TV/box/stick,
+launch from the TV home row, D-pad through every screen, play/zap/
+seek with the remote, add a provider with the on-screen keyboard.

@@ -36,11 +36,16 @@ class CategoryAdapter(
         val category = items[position]
         holder.name.text = category
         holder.name.isSelected = category == selected
+        // Remote: MENU/INFO key = long-press (lock/hide category).
+        TvSupport.makeFocusable(holder.itemView, focusScale = 1.08f)
         holder.itemView.setOnClickListener { onClick(category) }
         holder.itemView.setOnLongClickListener {
             onLongClick(category)
             true
         }
+        holder.itemView.setOnKeyListener(
+            TvSupport.menuKeyListener { onLongClick(category) }
+        )
     }
 
     override fun getItemCount(): Int = items.size
@@ -93,11 +98,20 @@ class EntryAdapter(
         }
         holder.fav.text = if (isFavorite(entry)) "★" else ""
         ImageLoader.load(entry.logo, holder.logo)
+        // Remote: MENU/INFO key = long-press (favorite/lock/hide menu).
+        TvSupport.makeFocusable(holder.itemView, focusScale = 1.04f)
+        if (!holder.itemView.isFocused) {
+            holder.itemView.scaleX = 1f
+            holder.itemView.scaleY = 1f
+        }
         holder.itemView.setOnClickListener { onClick(entry, holder.bindingAdapterPosition) }
         holder.itemView.setOnLongClickListener {
             onLongClick(entry)
             true
         }
+        holder.itemView.setOnKeyListener(
+            TvSupport.menuKeyListener { onLongClick(entry) }
+        )
     }
 
     override fun getItemCount(): Int = items.size

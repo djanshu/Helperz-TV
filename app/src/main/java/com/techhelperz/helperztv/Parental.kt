@@ -4,6 +4,7 @@ import android.app.Activity
 import android.text.InputFilter
 import android.text.InputType
 import android.view.Gravity
+import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.Toast
@@ -157,6 +158,8 @@ object Parental {
             gravity = Gravity.CENTER
             textSize = 22f
             setSingleLine(true)
+            // TV keyboard Done / remote Enter submits the PIN.
+            imeOptions = EditorInfo.IME_ACTION_DONE
         }
         val container = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
@@ -181,6 +184,15 @@ object Parental {
 
         // Override the positive button after showing so a wrong PIN keeps
         // the dialog open instead of dismissing it.
+        input.setOnEditorActionListener { _, actionId, _ ->
+            if (actionId == EditorInfo.IME_ACTION_DONE) {
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+                    .performClick()
+                true
+            } else {
+                false
+            }
+        }
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val pin = input.text.toString().trim()

@@ -43,6 +43,8 @@
             android:layout_height="wrap_content"
             android:background="@drawable/bg_chip"
             android:focusable="true"
+            android:focusableInTouchMode="false"
+            android:minHeight="48dp"
             android:text="Playlists"
             android:textColor="#FFFFFF" />
 
@@ -53,6 +55,8 @@
             android:layout_marginStart="8dp"
             android:background="@drawable/bg_chip"
             android:focusable="true"
+            android:focusableInTouchMode="false"
+            android:minHeight="48dp"
             android:text="Refresh"
             android:textColor="#FFFFFF" />
 
@@ -63,6 +67,8 @@
             android:layout_marginStart="8dp"
             android:background="@drawable/bg_chip"
             android:focusable="true"
+            android:focusableInTouchMode="false"
+            android:minHeight="48dp"
             android:text="Settings"
             android:textColor="#FFFFFF" />
     </LinearLayout>
@@ -85,6 +91,10 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="12dp"
+        android:clipChildren="false"
+        android:clipToPadding="false"
+        android:descendantFocusability="afterDescendants"
+        android:focusable="false"
         android:scrollbars="none">
 
         <LinearLayout
@@ -124,7 +134,11 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="10dp"
-        android:clipToPadding="false" />
+        android:clipChildren="false"
+        android:clipToPadding="false"
+        android:descendantFocusability="afterDescendants"
+        android:focusable="false"
+        android:padding="6dp" />
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -154,6 +168,8 @@
             android:layout_height="wrap_content"
             android:background="@drawable/bg_chip"
             android:focusable="true"
+            android:focusableInTouchMode="false"
+            android:minHeight="48dp"
             android:text="Grid"
             android:textColor="#FFFFFF" />
     </LinearLayout>
@@ -162,6 +178,10 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="8dp"
+        android:clipChildren="false"
+        android:clipToPadding="false"
+        android:descendantFocusability="afterDescendants"
+        android:focusable="false"
         android:scrollbars="none">
 
         <LinearLayout
@@ -213,7 +233,11 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
-            android:clipToPadding="false" />
+            android:clipChildren="false"
+        android:clipToPadding="false"
+        android:descendantFocusability="afterDescendants"
+        android:focusable="false"
+        android:padding="6dp" />
     </LinearLayout>
 
     <FrameLayout
@@ -226,7 +250,11 @@
             android:id="@+id/list"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:clipToPadding="false" />
+            android:clipChildren="false"
+        android:clipToPadding="false"
+        android:descendantFocusability="afterDescendants"
+        android:focusable="false"
+        android:padding="6dp" />
 
         <TextView
             android:id="@+id/empty"

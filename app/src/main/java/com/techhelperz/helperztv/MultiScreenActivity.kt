@@ -4,7 +4,6 @@ import android.app.AlertDialog
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.view.Gravity
 import android.view.ViewGroup
@@ -46,30 +45,48 @@ class MultiScreenActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Store.init(this)
+        TvSupport.applyLandscapeIfTv(this)
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(bgColor)
-            setPadding(dp(8), dp(8), dp(8), dp(8))
         }
+        TvSupport.applyOverscanPadding(this, root, 8, 8)
 
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
+        val maxScreens = TvSupport.maxMultiScreens(this)
         bar.addView(smallButton("◀ Back") { finish() })
         bar.addView(smallButton("2 screens") { setTileCount(2) })
-        bar.addView(smallButton("4 screens") { setTileCount(4) })
+        if (maxScreens >= 4) {
+            bar.addView(smallButton("4 screens") { setTileCount(4) })
+        }
         bar.addView(smallButton("Add screen") {
-            if (tiles.size >= 4) toast("Maximum 4 screens")
-            else setTileCount(tiles.size + 1)
+            if (tiles.size >= maxScreens) {
+                toast(
+                    if (maxScreens < 4) {
+                        "Maximum $maxScreens screens on this device (low memory)"
+                    } else {
+                        "Maximum 4 screens"
+                    }
+                )
+            } else {
+                setTileCount(tiles.size + 1)
+            }
         })
         bar.addView(smallButton("Swap") { swapFocused() })
         root.addView(bar)
 
         root.addView(TextView(this).apply {
-            text = "Tap a screen for sound • Change or long-press to pick a channel"
-            textSize = 12f
+            text = if (TvSupport.isTv(this)) {
+                "Remote: OK = sound • MENU = change channel • " +
+                    "Change/✕ buttons on each screen"
+            } else {
+                "Tap a screen for sound • Change or long-press to pick a channel"
+            }
+            textSize = if (TvSupport.isTv(this)) 14f else 12f
             setTextColor(muted)
             setPadding(dp(4), dp(6), dp(4), dp(6))
         })
@@ -94,7 +111,7 @@ class MultiScreenActivity : AppCompatActivity() {
             .ifEmpty { LiveHolder.entries }
 
     private fun setTileCount(count: Int) {
-        val target = count.coerceIn(1, 4)
+        val target = count.coerceIn(1, TvSupport.maxMultiScreens(this))
         while (tiles.size > target) {
             releasePlayer(tiles.removeAt(tiles.size - 1))
         }
@@ -152,19 +169,36 @@ class MultiScreenActivity : AppCompatActivity() {
         tiles.forEachIndexed { index, tile ->
             tile.entry?.let { startTile(index, it) }
         }
+        // Rebuilding tiles must not lose remote focus.
+        if (TvSupport.isTv(this)) {
+            tiles.getOrNull(focused)?.container?.let { container ->
+                container.post { container.requestFocus() }
+            }
+        }
     }
 
     private fun buildTile(index: Int, tile: Tile): FrameLayout {
         val container = FrameLayout(this).apply {
             setPadding(dp(3), dp(3), dp(3), dp(3))
             setBackgroundColor(cardColor)
+            // White foreground ring = remote focus; teal background
+            // (applyFocus) = the tile with sound. Both can show.
+            foreground = TvSupport.focusForeground(this@MultiScreenActivity)
             isClickable = true
+            contentDescription = tile.entry?.name ?: "Screen ${index + 1}"
             setOnClickListener { setFocus(index) }
             setOnLongClickListener { pickChannel(index); true }
+            // Remote MENU/INFO = long-press (change channel).
+            setOnKeyListener(
+                TvSupport.menuKeyListener { pickChannel(index) }
+            )
         }
+        TvSupport.makeFocusable(container, focusScale = 1.015f)
 
         val playerView = PlayerView(this).apply {
             useController = false
+            isFocusable = false
+            descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
             resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
             keepScreenOn = true
             layoutParams = FrameLayout.LayoutParams(
@@ -177,7 +211,7 @@ class MultiScreenActivity : AppCompatActivity() {
 
         val label = TextView(this).apply {
             text = tile.entry?.name ?: "No channel"
-            textSize = 13f
+            textSize = if (TvSupport.isTv(this)) 15f else 13f
             setTextColor(Color.WHITE)
             typeface = Typeface.DEFAULT_BOLD
             maxLines = 1
@@ -321,13 +355,12 @@ class MultiScreenActivity : AppCompatActivity() {
     private fun smallButton(label: String, onTap: () -> Unit): Button {
         return Button(this).apply {
             text = label
-            textSize = 13f
+            textSize = if (TvSupport.isTv(this@MultiScreenActivity)) 15f else 13f
             setTextColor(Color.WHITE)
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = dp(10).toFloat()
-                setColor(cardColor)
-            }
+            background = TvSupport.focusBackground(
+                this@MultiScreenActivity, cardColor, radiusDp = 10
+            )
+            minHeight = dp(48)
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { setMargins(0, 0, dp(6), 0) }

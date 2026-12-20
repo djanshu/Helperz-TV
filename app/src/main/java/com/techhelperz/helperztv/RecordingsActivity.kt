@@ -5,13 +5,13 @@ import android.content.ContentUris
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.provider.MediaStore
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.LinearLayout
@@ -42,6 +42,8 @@ class RecordingsActivity : AppCompatActivity() {
     )
 
     private lateinit var container: LinearLayout
+    private lateinit var backButton: Button
+    private var refreshGeneration = 0
 
     private val bgColor = Color.parseColor("#100A24")
     private val cardColor = Color.parseColor("#1E1742")
@@ -51,21 +53,23 @@ class RecordingsActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Store.init(this)
+        TvSupport.applyLandscapeIfTv(this)
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(bgColor)
-            setPadding(dp(12), dp(10), dp(12), dp(10))
         }
+        TvSupport.applyOverscanPadding(this, root, 12, 10)
 
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        header.addView(smallButton("◀ Back") { finish() })
+        backButton = smallButton("◀ Back") { finish() }
+        header.addView(backButton)
         header.addView(TextView(this).apply {
             text = "Recordings"
-            textSize = 20f
+            textSize = if (TvSupport.isTv(this)) 24f else 20f
             setTextColor(Color.WHITE)
             typeface = Typeface.DEFAULT_BOLD
             setPadding(dp(12), 0, 0, 0)
@@ -90,6 +94,9 @@ class RecordingsActivity : AppCompatActivity() {
             setPadding(0, dp(10), 0, dp(10))
         }
         val scroll = ScrollView(this).apply {
+            descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
+            clipChildren = false
+            clipToPadding = false
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
             )
@@ -106,23 +113,48 @@ class RecordingsActivity : AppCompatActivity() {
     }
 
     private fun refresh() {
-        container.removeAllViews()
-        val recordings = loadRecordings()
-        if (recordings.isEmpty()) {
-            container.addView(TextView(this).apply {
-                text = "No recordings yet.\n\n" +
-                    "While watching a live channel, open the player's More menu " +
-                    "and tap Record. Recordings are saved in the Movies/HelperzTV " +
-                    "folder and will appear here."
-                textSize = 15f
-                setTextColor(muted)
-                setPadding(dp(8), dp(16), dp(8), dp(16))
-            })
-            return
-        }
-        for (recording in recordings) {
-            container.addView(row(recording))
-        }
+        // MediaStore query off the main thread (low-end TV boxes),
+        // remote focus restored to the same recording afterwards.
+        val focusedName = currentFocus?.contentDescription?.toString()
+        val generation = ++refreshGeneration
+        Thread {
+            val recordings = loadRecordings()
+            runOnUiThread {
+                if (isFinishing || isDestroyed ||
+                    generation != refreshGeneration
+                ) {
+                    return@runOnUiThread
+                }
+                container.removeAllViews()
+                if (recordings.isEmpty()) {
+                    container.addView(TextView(this).apply {
+                        text = "No recordings yet.\n\n" +
+                            "While watching a live channel, open the player's More menu " +
+                            "and tap Record. Recordings are saved in the Movies/HelperzTV " +
+                            "folder and will appear here."
+                        textSize = if (TvSupport.isTv(this@RecordingsActivity)) {
+                            17f
+                        } else {
+                            15f
+                        }
+                        setTextColor(muted)
+                        setPadding(dp(8), dp(16), dp(8), dp(16))
+                    })
+                    TvSupport.requestInitialFocus(this, backButton)
+                    return@runOnUiThread
+                }
+                var focusTarget: View? = null
+                for (recording in recordings) {
+                    val rowView = row(recording)
+                    container.addView(rowView)
+                    if (recording.name == focusedName) focusTarget = rowView
+                }
+                if (TvSupport.isTv(this)) {
+                    val target = focusTarget ?: container.getChildAt(0)
+                    target?.post { target.requestFocus() }
+                }
+            }
+        }.start()
     }
 
     private fun row(recording: Recording): LinearLayout {
@@ -139,7 +171,7 @@ class RecordingsActivity : AppCompatActivity() {
             )
             addView(TextView(this@RecordingsActivity).apply {
                 text = recording.name
-                textSize = 15f
+                textSize = if (TvSupport.isTv(this@RecordingsActivity)) 17f else 15f
                 setTextColor(Color.WHITE)
                 typeface = Typeface.DEFAULT_BOLD
                 maxLines = 2
@@ -147,7 +179,7 @@ class RecordingsActivity : AppCompatActivity() {
             addView(TextView(this@RecordingsActivity).apply {
                 text = listOf(sizeText, dateText).filter { it.isNotBlank() }
                     .joinToString("  •  ")
-                textSize = 12f
+                textSize = if (TvSupport.isTv(this@RecordingsActivity)) 14f else 12f
                 setTextColor(muted)
                 setPadding(0, dp(3), 0, 0)
             })
@@ -156,14 +188,22 @@ class RecordingsActivity : AppCompatActivity() {
         return LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = rounded(cardColor, dp(12).toFloat())
+            background = TvSupport.focusBackground(
+                this@RecordingsActivity, cardColor, radiusDp = 12
+            )
             setPadding(dp(12), dp(10), dp(12), dp(10))
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { bottomMargin = dp(8) }
             isClickable = true
+            contentDescription = recording.name
             setOnClickListener { play(recording) }
             setOnLongClickListener { confirmDelete(recording); true }
+            // Remote MENU/INFO = long-press (delete).
+            setOnKeyListener(
+                TvSupport.menuKeyListener { confirmDelete(recording) }
+            )
+            TvSupport.makeFocusable(this, focusScale = 1.02f)
             addView(texts)
             addView(smallButton("▶") { play(recording) })
             addView(smallButton("Delete") { confirmDelete(recording) })
@@ -289,9 +329,12 @@ class RecordingsActivity : AppCompatActivity() {
     private fun smallButton(label: String, onTap: () -> Unit): Button {
         return Button(this).apply {
             text = label
-            textSize = 13f
+            textSize = if (TvSupport.isTv(this@RecordingsActivity)) 15f else 13f
             setTextColor(Color.WHITE)
-            background = rounded(cardColor, dp(10).toFloat())
+            background = TvSupport.focusBackground(
+                this@RecordingsActivity, cardColor, radiusDp = 10
+            )
+            minHeight = dp(48)
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { setMargins(dp(6), 0, 0, 0) }
@@ -299,13 +342,6 @@ class RecordingsActivity : AppCompatActivity() {
         }
     }
 
-    private fun rounded(color: Int, radius: Float): GradientDrawable {
-        return GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = radius
-            setColor(color)
-        }
-    }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 }

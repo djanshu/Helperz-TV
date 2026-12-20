@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Card background with a clear orange focus ring for TV remotes. -->
+<!-- Card background with a thick white focus ring for TV remotes. -->
 <selector xmlns:android="http://schemas.android.com/apk/res/android">
     <item android:state_focused="true">
         <shape android:shape="rectangle">
             <corners android:radius="12dp" />
             <solid android:color="#2A1D52" />
-            <stroke android:width="3dp" android:color="#00C2A8" />
+            <stroke android:width="4dp" android:color="#FFFFFF" />
         </shape>
     </item>
     <item android:state_pressed="true">

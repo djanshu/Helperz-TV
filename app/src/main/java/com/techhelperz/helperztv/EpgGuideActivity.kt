@@ -12,6 +12,7 @@ import android.os.Bundle
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
@@ -41,6 +42,8 @@ class EpgGuideActivity : AppCompatActivity() {
     private lateinit var dateLabel: TextView
     private lateinit var noteLabel: TextView
     private lateinit var adapter: GuideAdapter
+    private lateinit var guideList: RecyclerView
+    private lateinit var backButton: Button
 
     private val bgColor = Color.parseColor("#100A24")
     private val cardColor = Color.parseColor("#1E1742")
@@ -50,21 +53,23 @@ class EpgGuideActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Store.init(this)
+        TvSupport.applyLandscapeIfTv(this)
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(bgColor)
-            setPadding(dp(12), dp(10), dp(12), dp(10))
         }
+        TvSupport.applyOverscanPadding(this, root, 12, 10)
 
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        header.addView(smallButton("◀ Back") { finish() })
+        backButton = smallButton("◀ Back") { finish() }
+        header.addView(backButton)
         header.addView(TextView(this).apply {
             text = "EPG Guide"
-            textSize = 20f
+            textSize = if (TvSupport.isTv(this)) 24f else 20f
             setTextColor(Color.WHITE)
             typeface = Typeface.DEFAULT_BOLD
             setPadding(dp(12), 0, 0, 0)
@@ -95,8 +100,11 @@ class EpgGuideActivity : AppCompatActivity() {
             hint = "Search channels…"
             setTextColor(Color.WHITE)
             setHintTextColor(muted)
-            background = rounded(cardColor, dp(10).toFloat())
-            setPadding(dp(12), dp(8), dp(12), dp(8))
+            background = TvSupport.focusBackground(
+                this@EpgGuideActivity, cardColor, radiusDp = 10,
+                focusedColor = cardColor
+            )
+            setPadding(dp(12), dp(10), dp(12), dp(10))
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { topMargin = dp(4) }
@@ -112,23 +120,42 @@ class EpgGuideActivity : AppCompatActivity() {
         root.addView(search)
 
         noteLabel = TextView(this).apply {
-            textSize = 12f
+            textSize = if (TvSupport.isTv(this)) 14f else 12f
             setTextColor(muted)
             setPadding(0, dp(6), 0, dp(6))
         }
         root.addView(noteLabel)
 
         adapter = GuideAdapter()
-        val list = RecyclerView(this).apply {
+        guideList = RecyclerView(this).apply {
             layoutManager = LinearLayoutManager(this@EpgGuideActivity)
             adapter = this@EpgGuideActivity.adapter
+            // Focus goes to programme chips, never the list itself.
+            isFocusable = false
+            descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
+            clipChildren = false
+            clipToPadding = false
+            setPadding(dp(4), dp(4), dp(4), dp(4))
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
             )
         }
-        root.addView(list)
+        root.addView(guideList)
         setContentView(root)
         refresh()
+        // First remote focus: first programme chip, else Back.
+        if (TvSupport.isTv(this)) {
+            guideList.post {
+                val holder = guideList.findViewHolderForAdapterPosition(0)
+                    as? GuideAdapter.Holder
+                val firstChip = holder?.chips?.getChildAt(0)
+                if (firstChip != null && firstChip.isFocusable) {
+                    firstChip.requestFocus()
+                } else {
+                    backButton.requestFocus()
+                }
+            }
+        }
     }
 
     private fun dayStartMs(): Long {
@@ -186,7 +213,7 @@ class EpgGuideActivity : AppCompatActivity() {
                 }
             }
             setTextColor(Color.WHITE)
-            textSize = 15f
+            textSize = if (TvSupport.isTv(this@EpgGuideActivity)) 17f else 15f
             setPadding(dp(20), dp(14), dp(20), dp(6))
         }
         val container = LinearLayout(this).apply {
@@ -206,7 +233,10 @@ class EpgGuideActivity : AppCompatActivity() {
             container.addView(Button(this).apply {
                 text = label
                 setTextColor(Color.WHITE)
-                background = rounded(teal, dp(10).toFloat())
+                background = TvSupport.focusBackground(
+                    this@EpgGuideActivity, teal, radiusDp = 10
+                )
+                minHeight = dp(52)
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
                 ).apply { setMargins(dp(16), dp(6), dp(16), dp(6)) }
@@ -313,7 +343,7 @@ class EpgGuideActivity : AppCompatActivity() {
 
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder {
             val name = TextView(parent.context).apply {
-                textSize = 15f
+                textSize = if (TvSupport.isTv(parent.context)) 17f else 15f
                 setTextColor(Color.WHITE)
                 typeface = Typeface.DEFAULT_BOLD
                 maxLines = 1
@@ -323,6 +353,11 @@ class EpgGuideActivity : AppCompatActivity() {
             }
             val scroller = HorizontalScrollView(parent.context).apply {
                 isHorizontalScrollBarEnabled = false
+                // D-pad focus must land on chips, not the scroller.
+                isFocusable = false
+                descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
+                clipChildren = false
+                clipToPadding = false
                 addView(chips)
             }
             val root = LinearLayout(parent.context).apply {
@@ -364,18 +399,26 @@ class EpgGuideActivity : AppCompatActivity() {
         private fun chip(label: String, highlight: Boolean, onTap: (() -> Unit)?): TextView {
             return TextView(this@EpgGuideActivity).apply {
                 text = label
-                textSize = 13f
+                textSize = if (TvSupport.isTv(this@EpgGuideActivity)) 15f else 13f
                 maxLines = 2
                 setTextColor(Color.WHITE)
-                background = rounded(
+                // Focused chip = teal + white ring, obvious on TV.
+                background = TvSupport.focusBackground(
+                    this@EpgGuideActivity,
                     if (highlight) teal else Color.parseColor("#2A2060"),
-                    dp(10).toFloat()
+                    radiusDp = 10
                 )
-                setPadding(dp(10), dp(7), dp(10), dp(7))
+                setPadding(dp(12), dp(9), dp(12), dp(9))
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
                 ).apply { setMargins(0, dp(6), dp(8), 0) }
-                if (onTap != null) setOnClickListener { onTap() }
+                if (onTap != null) {
+                    isClickable = true
+                    TvSupport.makeFocusable(this, focusScale = 1.06f)
+                    setOnClickListener { onTap() }
+                } else {
+                    isFocusable = false
+                }
             }
         }
     }
@@ -383,8 +426,12 @@ class EpgGuideActivity : AppCompatActivity() {
     private fun smallButton(label: String, onTap: () -> Unit): Button {
         return Button(this).apply {
             text = label
+            textSize = if (TvSupport.isTv(this@EpgGuideActivity)) 16f else 14f
             setTextColor(Color.WHITE)
-            background = rounded(cardColor, dp(10).toFloat())
+            background = TvSupport.focusBackground(
+                this@EpgGuideActivity, cardColor, radiusDp = 10
+            )
+            minHeight = dp(48)
             setOnClickListener { onTap() }
         }
     }

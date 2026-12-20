@@ -9,7 +9,6 @@ import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.media.AudioManager
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -61,7 +60,15 @@ object PlayerFactory {
                 .build()
             "high" -> DefaultLoadControl.Builder()
                 .setBufferDurationsMs(30_000, 120_000, 3_000, 6_000)
-                .setTargetBufferBytes(64 * 1024 * 1024)
+                // Cap buffer memory on low-RAM TV boxes/sticks,
+                // especially with multi-screen players running.
+                .setTargetBufferBytes(
+                    if (TvSupport.isLowRam(context)) {
+                        24 * 1024 * 1024
+                    } else {
+                        64 * 1024 * 1024
+                    }
+                )
                 .build()
             else -> DefaultLoadControl()
         }
@@ -178,11 +185,13 @@ class PlayerActivity : AppCompatActivity() {
     private val entry: Entry? get() = queue.getOrNull(index)
     private val isLive: Boolean get() = entry?.section == Section.LIVE
     private val isTv: Boolean
-        get() = packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+        get() = TvSupport.isTv(this)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Store.init(this)
+        // TV / box / stick always landscape; phone rotation unchanged.
+        TvSupport.applyLandscapeIfTv(this)
         setContentView(R.layout.activity_player)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
@@ -210,8 +219,22 @@ class PlayerActivity : AppCompatActivity() {
         favButton = findViewById(R.id.favButton)
         playPauseButton = findViewById(R.id.playPauseButton)
 
-        // Rotation makes no sense on a TV; hide it there (never crash).
-        if (isTv) findViewById<Button>(R.id.rotateButton).visibility = View.GONE
+        // Rotation, controls-lock and PiP make no sense on a TV;
+        // hide them there instead of offering dead buttons.
+        if (isTv) {
+            findViewById<Button>(R.id.rotateButton).visibility = View.GONE
+            findViewById<Button>(R.id.lockButton).visibility = View.GONE
+        }
+        if (!TvSupport.hasPip(this)) {
+            findViewById<Button>(R.id.pipButton).visibility = View.GONE
+        }
+        if (isTv) {
+            // Overscan-safe control bars on TV.
+            val padH = TvSupport.dp(this, 40)
+            val padV = TvSupport.dp(this, 16)
+            topOverlay.setPadding(padH, padV, padH, padV)
+            bottomOverlay.setPadding(padH, padV, padH, padV)
+        }
 
         player = PlayerFactory.build(this, Store.playlistById(queue[index].playlistId))
         playerView.player = player
@@ -219,7 +242,7 @@ class PlayerActivity : AppCompatActivity() {
         player.addListener(playerListener)
 
         if (Store.backgroundPlay &&
-            android.os.Build.VERSION.SDK_INT >= 33 &&
+            TvSupport.shouldRequestNotifications(this) &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
             PackageManager.PERMISSION_GRANTED
         ) {
@@ -231,6 +254,8 @@ class PlayerActivity : AppCompatActivity() {
         setupGestures()
         enterImmersive()
         playCurrent(resume = true)
+        showUi()
+        TvSupport.requestInitialFocus(this, playPauseButton)
         handler.postDelayed(saveRunnable, 5_000)
     }
 
@@ -246,6 +271,8 @@ class PlayerActivity : AppCompatActivity() {
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             playPauseButton.text = if (isPlaying) "❚❚ Pause" else "▶ Play"
+            // Resuming playback restarts the controls auto-hide.
+            if (isPlaying && uiVisible) scheduleAutoHide()
         }
 
         override fun onPlayerError(error: PlaybackException) {
@@ -276,6 +303,7 @@ class PlayerActivity : AppCompatActivity() {
                 ".\nThe stream may be offline or the link may have expired." +
                 "\n(${error.errorCodeName})"
             errorBox.visibility = View.VISIBLE
+            cancelAutoHide()
             findViewById<Button>(R.id.retryButton).requestFocus()
         }
     }
@@ -315,6 +343,9 @@ class PlayerActivity : AppCompatActivity() {
                                 "Could not get this channel from the portal." +
                                     "\n(${it.message ?: "unknown error"})"
                             errorBox.visibility = View.VISIBLE
+                            cancelAutoHide()
+                            findViewById<Button>(R.id.retryButton)
+                                .requestFocus()
                         }
                     }
                 }.start()
@@ -364,6 +395,7 @@ class PlayerActivity : AppCompatActivity() {
         PlayerQueue.index = index
         playCurrent(resume = true)
         showIndicator(entry?.name ?: "")
+        if (isTv) showUi()
     }
 
     private fun updateTitle() {
@@ -389,6 +421,18 @@ class PlayerActivity : AppCompatActivity() {
     // ---- Buttons ---------------------------------------------------------------
 
     private fun setupButtons() {
+        // Any control interaction postpones auto-hide.
+        listOf(
+            R.id.backButton, R.id.rotateButton, R.id.lockButton,
+            R.id.prevButton, R.id.nextButton, R.id.playPauseButton,
+            R.id.favButton, R.id.aspectButton, R.id.speedButton,
+            R.id.audioButton, R.id.subtitleButton, R.id.pipButton,
+            R.id.moreButton
+        ).forEach { id ->
+            findViewById<Button>(id).setOnFocusChangeListener { _, hasFocus ->
+                if (hasFocus && uiVisible) scheduleAutoHide()
+            }
+        }
         findViewById<Button>(R.id.backButton).setOnClickListener { finish() }
         findViewById<Button>(R.id.rotateButton).setOnClickListener { rotateScreen() }
         findViewById<Button>(R.id.lockButton).setOnClickListener { setLocked(true) }
@@ -443,15 +487,88 @@ class PlayerActivity : AppCompatActivity() {
         topOverlay.visibility = if (value) View.GONE else View.VISIBLE
         bottomOverlay.visibility = if (value) View.GONE else View.VISIBLE
         unlockButton.visibility = if (value) View.VISIBLE else View.GONE
-        if (value) playerView.hideController() else playerView.showController()
+        if (value) {
+            playerView.hideController()
+            cancelAutoHide()
+            // Remote users must be able to reach Unlock.
+            unlockButton.requestFocus()
+        } else {
+            uiVisible = true
+            playerView.showController()
+            scheduleAutoHide()
+            playPauseButton.requestFocus()
+        }
         showIndicator(if (value) "Controls locked" else "Controls unlocked")
     }
 
     private fun toggleUi() {
-        uiVisible = !uiVisible
-        topOverlay.visibility = if (uiVisible) View.VISIBLE else View.GONE
-        bottomOverlay.visibility = if (uiVisible) View.VISIBLE else View.GONE
-        if (uiVisible) playerView.showController() else playerView.hideController()
+        if (uiVisible) hideUi() else showUi()
+    }
+
+    /** Shows controls and (re)starts the auto-hide timer. */
+    private fun showUi(focusPlayPause: Boolean = false) {
+        uiVisible = true
+        if (!locked) {
+            topOverlay.visibility = View.VISIBLE
+            bottomOverlay.visibility = View.VISIBLE
+            playerView.showController()
+        }
+        if (focusPlayPause && !locked) playPauseButton.requestFocus()
+        scheduleAutoHide()
+    }
+
+    private fun hideUi() {
+        uiVisible = false
+        topOverlay.visibility = View.GONE
+        bottomOverlay.visibility = View.GONE
+        playerView.hideController()
+        cancelAutoHide()
+        // Drop focus from now-hidden buttons so the next remote key
+        // reaches dispatchKeyEvent instead of a GONE view.
+        currentFocus?.clearFocus()
+    }
+
+    private val autoHideRunnable = Runnable {
+        if (!locked && errorBox.visibility != View.VISIBLE &&
+            ::player.isInitialized && player.isPlaying
+        ) {
+            hideUi()
+        }
+    }
+
+    private fun scheduleAutoHide() {
+        handler.removeCallbacks(autoHideRunnable)
+        if (!locked) handler.postDelayed(autoHideRunnable, 6_000)
+    }
+
+    private fun cancelAutoHide() {
+        handler.removeCallbacks(autoHideRunnable)
+    }
+
+    /** Relative seek for VOD; live streams zap instead. */
+    private fun seekBy(deltaMs: Long) {
+        if (!::player.isInitialized) return
+        if (isLive) {
+            zap(if (deltaMs >= 0) 1 else -1)
+            return
+        }
+        val duration = player.duration
+        var target = (player.currentPosition + deltaMs).coerceAtLeast(0)
+        if (duration > 0) target = target.coerceAtMost(duration)
+        player.seekTo(target)
+        showIndicator(
+            (if (deltaMs >= 0) "+" else "−") +
+                formatDuration(abs(deltaMs)) + "  •  " +
+                formatDuration(target)
+        )
+        showUi()
+    }
+
+    private fun togglePlayPause() {
+        if (!::player.isInitialized) return
+        if (player.isPlaying) player.pause() else player.play()
+        showIndicator(if (player.isPlaying) "▶" else "❚❚")
+        showUi()
     }
 
     // ---- Aspect / speed / tracks ------------------------------------------------
@@ -625,60 +742,58 @@ class PlayerActivity : AppCompatActivity() {
     // ---- More / PiP / sleep -------------------------------------------------------
 
     private fun showMoreDialog() {
-        val options = arrayOf(
-            "Rotate screen",
-            "Reset zoom",
-            "Sleep timer",
-            "Background play: ${if (Store.backgroundPlay) "On" else "Off"}",
-            "Repeat: ${if (player.repeatMode == Player.REPEAT_MODE_ONE) "One" else "Off"}",
-            if (Recorder.isRecording) {
+        cancelAutoHide()
+        // Label to action; Rotate is phone-only, so it is absent on TV.
+        val options = mutableListOf<Pair<String, () -> Unit>>()
+        if (!isTv) options.add("Rotate screen" to { rotateScreen() })
+        options.add("Reset zoom" to {
+            resetZoom()
+            showIndicator("Zoom 100%")
+        })
+        options.add("Sleep timer" to { showSleepTimerDialog() })
+        options.add(
+            "Background play: ${if (Store.backgroundPlay) "On" else "Off"}" to {
+                Store.backgroundPlay = !Store.backgroundPlay
+                showIndicator(
+                    "Background play ${if (Store.backgroundPlay) "on" else "off"}"
+                )
+            }
+        )
+        options.add(
+            "Repeat: ${if (player.repeatMode == Player.REPEAT_MODE_ONE) "One" else "Off"}" to {
+                player.repeatMode =
+                    if (player.repeatMode == Player.REPEAT_MODE_ONE) {
+                        Player.REPEAT_MODE_OFF
+                    } else {
+                        Player.REPEAT_MODE_ONE
+                    }
+                showIndicator(
+                    if (player.repeatMode == Player.REPEAT_MODE_ONE) {
+                        "Repeat one"
+                    } else {
+                        "Repeat off"
+                    }
+                )
+            }
+        )
+        options.add(
+            (if (Recorder.isRecording) {
                 "⏹ Stop recording (${Recorder.currentName ?: ""})"
             } else {
                 "⏺ Record this channel"
-            },
-            "Open in external player",
-            "Go to channel number…",
-            "🗓 EPG Guide",
-            "▦ Multi-screen"
+            }) to { toggleRecording() }
         )
+        options.add("Open in external player" to { openExternalPlayer() })
+        options.add("Go to channel number…" to { showChannelNumberDialog() })
+        options.add("🗓 EPG Guide" to { openGuide() })
+        options.add("▦ Multi-screen" to { openMultiScreen() })
         AlertDialog.Builder(this)
             .setTitle("More")
-            .setItems(options) { _, which ->
-                when (which) {
-                    0 -> rotateScreen()
-                    1 -> {
-                        resetZoom()
-                        showIndicator("Zoom 100%")
-                    }
-                    2 -> showSleepTimerDialog()
-                    3 -> {
-                        Store.backgroundPlay = !Store.backgroundPlay
-                        showIndicator(
-                            "Background play ${if (Store.backgroundPlay) "on" else "off"}"
-                        )
-                    }
-                    5 -> toggleRecording()
-                    6 -> openExternalPlayer()
-                    7 -> showChannelNumberDialog()
-                    8 -> openGuide()
-                    9 -> openMultiScreen()
-                    4 -> {
-                        player.repeatMode =
-                            if (player.repeatMode == Player.REPEAT_MODE_ONE) {
-                                Player.REPEAT_MODE_OFF
-                            } else {
-                                Player.REPEAT_MODE_ONE
-                            }
-                        showIndicator(
-                            if (player.repeatMode == Player.REPEAT_MODE_ONE) {
-                                "Repeat one"
-                            } else {
-                                "Repeat off"
-                            }
-                        )
-                    }
-                }
+            .setItems(options.map { it.first }.toTypedArray()) { _, which ->
+                options[which].second()
+                showUi()
             }
+            .setOnDismissListener { if (uiVisible) scheduleAutoHide() }
             .show()
     }
 
@@ -737,6 +852,7 @@ class PlayerActivity : AppCompatActivity() {
             hint = "Channel number (1–${queue.size})"
             inputType = android.text.InputType.TYPE_CLASS_NUMBER
         }
+        field.post { field.requestFocus() }
         AlertDialog.Builder(this)
             .setTitle("Go to channel")
             .setView(field)
@@ -799,7 +915,7 @@ class PlayerActivity : AppCompatActivity() {
 
     private fun enterPip() {
         resetZoom()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !isTv) {
+        if (TvSupport.hasPip(this)) {
             try {
                 val params = PictureInPictureParams.Builder()
                     .setAspectRatio(Rational(16, 9))
@@ -817,7 +933,9 @@ class PlayerActivity : AppCompatActivity() {
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        if (::player.isInitialized && player.isPlaying && !Store.backgroundPlay && !isTv) {
+        if (::player.isInitialized && player.isPlaying &&
+            !Store.backgroundPlay && TvSupport.hasPip(this)
+        ) {
             enterPip()
         }
     }
@@ -832,13 +950,42 @@ class PlayerActivity : AppCompatActivity() {
         playerView.useController = !isInPictureInPictureMode
     }
 
-    /** TV remote channel keys zap channels, like a set-top box. */
-    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
-        // Type a channel number on the remote/keyboard to zap (live).
-        if (isLive && keyCode in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9) {
-            digitBuffer += (keyCode - KeyEvent.KEYCODE_0).toString()
+    /**
+     * Full TV-remote key handling, intercepted before the focused
+     * button so it works whether controls are shown or hidden:
+     * - OK/Enter with controls hidden shows them (then OK on the
+     *   focused Play/Pause button toggles playback)
+     * - Left/Right: seek ∓10s on VOD, prev/next channel on Live
+     *   (only while controls are hidden; while shown they move
+     *   D-pad focus between buttons, as TV users expect)
+     * - Up/Down: next/prev channel on Live (controls hidden)
+     * - Channel +/- , Page +/- , media next/prev: zap, always
+     * - Media play/pause/play/pause/stop/ff/rw: always
+     * - Number keys (incl. numpad): type channel number on Live
+     * - MENU: More options. GUIDE/INFO: EPG guide. SETTINGS: More.
+     * - BACK: unlock, else hide controls, else exit.
+     * Phone touch gestures are untouched.
+     */
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action != KeyEvent.ACTION_DOWN) {
+            return super.dispatchKeyEvent(event)
+        }
+        val keyCode = event.keyCode
+        val repeat = event.repeatCount > 0
+
+        // Typed channel number on Live (remote or keyboard).
+        val digit = when (keyCode) {
+            in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9 ->
+                keyCode - KeyEvent.KEYCODE_0
+            in KeyEvent.KEYCODE_NUMPAD_0..KeyEvent.KEYCODE_NUMPAD_9 ->
+                keyCode - KeyEvent.KEYCODE_NUMPAD_0
+            else -> -1
+        }
+        if (isLive && digit >= 0 && !locked) {
+            digitBuffer += digit.toString()
             showIndicator("Channel $digitBuffer…")
-            digitRunnable?.let { handler.removeCallbacks(it) }
+            cancelAutoHide()
+        digitRunnable?.let { handler.removeCallbacks(it) }
             val runnable = Runnable {
                 digitBuffer.toIntOrNull()?.let { goToChannel(it) }
                 digitBuffer = ""
@@ -847,19 +994,115 @@ class PlayerActivity : AppCompatActivity() {
             handler.postDelayed(runnable, 1_500)
             return true
         }
-        return when (keyCode) {
+
+        when (keyCode) {
+            KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_ESCAPE -> {
+                when {
+                    locked -> setLocked(false)
+                    uiVisible && errorBox.visibility != View.VISIBLE ->
+                        hideUi()
+                    else -> return super.dispatchKeyEvent(event)
+                }
+                return true
+            }
+            KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_SETTINGS -> {
+                if (!locked) {
+                    showUi()
+                    showMoreDialog()
+                }
+                return true
+            }
+            KeyEvent.KEYCODE_GUIDE, KeyEvent.KEYCODE_INFO,
+            KeyEvent.KEYCODE_TV -> {
+                if (!locked) {
+                    if (isLive) openGuide() else showMoreDialog()
+                }
+                return true
+            }
             KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_PAGE_UP,
             KeyEvent.KEYCODE_MEDIA_NEXT -> {
-                zap(1)
-                true
+                if (!locked && !repeat) {
+                    zap(1)
+                    showUi()
+                }
+                return true
             }
             KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_PAGE_DOWN,
             KeyEvent.KEYCODE_MEDIA_PREVIOUS -> {
-                zap(-1)
-                true
+                if (!locked && !repeat) {
+                    zap(-1)
+                    showUi()
+                }
+                return true
             }
-            else -> super.onKeyDown(keyCode, event)
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+            KeyEvent.KEYCODE_HEADSETHOOK -> {
+                if (!locked && !repeat) togglePlayPause()
+                return true
+            }
+            KeyEvent.KEYCODE_MEDIA_PLAY -> {
+                if (!locked && ::player.isInitialized) {
+                    player.play()
+                    showUi()
+                }
+                return true
+            }
+            KeyEvent.KEYCODE_MEDIA_PAUSE, KeyEvent.KEYCODE_MEDIA_STOP -> {
+                if (!locked && ::player.isInitialized) {
+                    player.pause()
+                    showUi()
+                }
+                return true
+            }
+            KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
+                if (!locked) seekBy(30_000)
+                return true
+            }
+            KeyEvent.KEYCODE_MEDIA_REWIND -> {
+                if (!locked) seekBy(-30_000)
+                return true
+            }
         }
+
+        // Direction / OK keys only take over while controls are
+        // hidden; while shown, D-pad focus navigation rules.
+        if (!uiVisible && !locked) {
+            when (keyCode) {
+                KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER,
+                KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_SPACE,
+                KeyEvent.KEYCODE_BUTTON_A -> {
+                    showUi(focusPlayPause = true)
+                    return true
+                }
+                KeyEvent.KEYCODE_DPAD_LEFT -> {
+                    seekBy(-10_000)
+                    return true
+                }
+                KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                    seekBy(10_000)
+                    return true
+                }
+                KeyEvent.KEYCODE_DPAD_UP -> {
+                    if (isLive) {
+                        if (!repeat) zap(1)
+                        showUi()
+                    } else {
+                        showUi(focusPlayPause = true)
+                    }
+                    return true
+                }
+                KeyEvent.KEYCODE_DPAD_DOWN -> {
+                    if (isLive) {
+                        if (!repeat) zap(-1)
+                        showUi()
+                    } else {
+                        showUi(focusPlayPause = true)
+                    }
+                    return true
+                }
+            }
+        }
+        return super.dispatchKeyEvent(event)
     }
 
     // ---- Pinch zoom (from TH Player v1.4.0) ---------------------------------------
@@ -1178,7 +1421,7 @@ class PlayerActivity : AppCompatActivity() {
     override fun onPause() {
         super.onPause()
         saveResume()
-        if (::player.isInitialized && Store.backgroundPlay &&
+        if (::player.isInitialized && Store.backgroundPlay && !isTv &&
             player.isPlaying && !isInPictureInPictureMode
         ) {
             // Keep audio going with a media notification (play/pause/stop).
@@ -1191,9 +1434,13 @@ class PlayerActivity : AppCompatActivity() {
                 if (::player.isInitialized) player.pause()
             }
             PlaybackService.start(this, entry?.name ?: "Helperz TV")
-        } else if (::player.isInitialized && !Store.backgroundPlay &&
+        } else if (::player.isInitialized &&
+            (!Store.backgroundPlay || isTv) &&
             !isInPictureInPictureMode
         ) {
+            // On TV, leaving the player pauses (no background-audio
+            // notification flow); on phone the same when background
+            // play is off.
             player.pause()
         }
     }

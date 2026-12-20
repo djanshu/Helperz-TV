@@ -47,8 +47,28 @@ OTT Navigator.
   global User-Agent, clear cache
 - 💾 **Backup / restore** providers + favorites + settings + PIN/locks as JSON
   (the backup contains your provider passwords — keep the file private)
-- 📱🖥️ **Phone, tablet, Android TV and Fire TV** — one codebase,
-  D-pad/remote friendly with clear focus highlights, TV banner included
+- 📱🖥️ **Android phone, tablet, TV, TV box, Android TV stick and
+  Fire TV** — one APK, see Device support below
+
+## Device support
+
+One APK installs and runs on all of these (Android 8.0+):
+
+- 📱 **Android phone / tablet** — touch gestures, PiP, rotation button,
+  background play with notification
+- 📺 **TV, Android TV and Fire TV** — leanback launcher + TV banner,
+  landscape, overscan-safe layout, big focus highlights
+- 📦 **TV box** (including generic boxes without leanback/touchscreen)
+  and **Android TV stick / Fire TV stick** — installs without
+  touchscreen/telephony/camera/GPS/NFC/Wi-Fi hardware, ethernet boxes
+  included; low-RAM devices get capped multi-screen (2) and buffers
+
+**Remote control (D-pad) everywhere:** clear teal/white focus ring on
+every button, card, chip and row; MENU key = long-press options
+(favorite/lock/hide/delete/change channel); player keys — OK shows
+controls, Left/Right seek (VOD) or zap (Live), Up/Down and Channel +/−
+zap, number keys type a channel, MENU opens More, GUIDE opens the EPG
+guide, media play/pause/ff/rw work, BACK hides controls before exiting.
 
 ### Video player (MX Player-style)
 
@@ -62,8 +82,9 @@ OTT Navigator.
 - 📐 **Aspect ratio**: Fit / Fill / Zoom / Stretch / 16:9 / 4:3
 - ⏩ **Playback speed** 0.25x–3.0x, 🎧 audio tracks, 💬 subtitle tracks
   (+ external `.srt` / `.vtt` / `.ass` subtitles)
-- 🔒 Controls lock, 🖼️ picture-in-picture, background play with notification,
-  sleep timer, external-player chooser, record from the player
+- 🔒 Controls lock (phone), 🖼️ picture-in-picture (phone/tablet),
+  background play with notification (phone), sleep timer,
+  external-player chooser, record from the player
 - ↩️ **Resume playback** for movies and episodes
 - 🔁 Live auto-reconnect with retry if a stream drops
 
